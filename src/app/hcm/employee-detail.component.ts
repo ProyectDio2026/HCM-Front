@@ -106,14 +106,13 @@ export class EmployeeDetailComponent {
 
   private async load(id: string): Promise<void> {
     try {
-      this.employee.set(await this.api.getEmployee(id));
-      if (this.session.can('hcm.employee.sensitive_read')) {
-        try {
-          this.sensitive.set(await this.api.getSensitive(id));
-        } catch {
-          this.sensitive.set(null);
-        }
-      }
+      // En paralelo: la ficha y los datos sensibles (si falla este, queda en null).
+      const [employee, sensitive] = await Promise.all([
+        this.api.getEmployee(id),
+        this.session.can('hcm.employee.sensitive_read') ? this.api.getSensitive(id).catch(() => null) : undefined,
+      ]);
+      this.employee.set(employee);
+      if (sensitive !== undefined) this.sensitive.set(sensitive);
     } catch (error) {
       this.fail(error);
     }

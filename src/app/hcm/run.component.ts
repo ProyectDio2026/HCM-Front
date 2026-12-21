@@ -180,20 +180,20 @@ export class RunComponent {
   private async reload(): Promise<void> {
     if (!this.runId) return;
     try {
-      const runs = await this.api.listRuns();
+      // En paralelo: cada consulta va a la base remota.
+      const can = (scope: string) => this.session.can(scope);
+      const [runs, elements, lines, employees, inputs] = await Promise.all([
+        this.api.listRuns(),
+        can('hcm.payroll.config') ? this.api.listElements() : null,
+        can('hcm.payroll.lines_read') ? this.api.getLines(this.runId) : null,
+        can('hcm.employee.read') ? this.api.listEmployees() : null,
+        can('hcm.payroll.read') ? this.api.getInputs(this.runId) : null,
+      ]);
       this.run.set(runs.items.find((item) => item.id === this.runId) ?? null);
-      if (this.session.can('hcm.payroll.config')) {
-        this.elements.set((await this.api.listElements()).items);
-      }
-      if (this.session.can('hcm.payroll.lines_read')) {
-        this.lines.set((await this.api.getLines(this.runId)).items);
-      }
-      if (this.session.can('hcm.employee.read')) {
-        this.employees.set((await this.api.listEmployees()).items);
-      }
-      if (this.session.can('hcm.payroll.read')) {
-        this.inputs.set((await this.api.getInputs(this.runId)).items);
-      }
+      if (elements) this.elements.set(elements.items);
+      if (lines) this.lines.set(lines.items);
+      if (employees) this.employees.set(employees.items);
+      if (inputs) this.inputs.set(inputs.items);
     } catch (error) {
       this.message.set(error instanceof ApiProblem ? error.title : 'No se pudo cargar');
     }

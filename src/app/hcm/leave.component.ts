@@ -141,9 +141,15 @@ export class LeaveComponent {
 
   private async reload(): Promise<void> {
     try {
-      if (this.session.can('hcm.employee.read')) this.employees.set((await this.api.listEmployees()).items);
-      this.requests.set((await this.api.listLeave()).items);
-      this.balances.set((await this.api.listBalances()).items);
+      // En paralelo: cada consulta va a la base remota.
+      const [employees, requests, balances] = await Promise.all([
+        this.session.can('hcm.employee.read') ? this.api.listEmployees() : null,
+        this.api.listLeave(),
+        this.api.listBalances(),
+      ]);
+      if (employees) this.employees.set(employees.items);
+      this.requests.set(requests.items);
+      this.balances.set(balances.items);
     } catch (error) {
       this.message.set(error instanceof ApiProblem ? error.title : 'No se pudo cargar');
     }

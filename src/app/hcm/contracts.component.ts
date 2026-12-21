@@ -118,10 +118,13 @@ export class ContractsComponent {
 
   private async reload(): Promise<void> {
     try {
-      this.employees.set((await this.api.listEmployees()).items);
-      if (this.session.can('hcm.contract.read')) {
-        this.contracts.set((await this.api.listContracts()).items);
-      }
+      // En paralelo: cada consulta va a la base remota.
+      const [employees, contracts] = await Promise.all([
+        this.api.listEmployees(),
+        this.session.can('hcm.contract.read') ? this.api.listContracts() : null,
+      ]);
+      this.employees.set(employees.items);
+      if (contracts) this.contracts.set(contracts.items);
     } catch (error) {
       this.message.set(error instanceof ApiProblem ? error.title : 'No se pudo cargar');
     }

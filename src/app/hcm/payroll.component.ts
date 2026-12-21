@@ -153,8 +153,10 @@ export class PayrollComponent {
 
   private async reload(): Promise<void> {
     try {
-      this.periods.set((await this.api.listPeriods()).items);
-      this.runs.set((await this.api.listRuns()).items);
+      // En paralelo: cada consulta va a la base remota.
+      const [periods, runs] = await Promise.all([this.api.listPeriods(), this.api.listRuns()]);
+      this.periods.set(periods.items);
+      this.runs.set(runs.items);
     } catch (error) {
       this.message.set(error instanceof ApiProblem ? error.title : 'No se pudo cargar');
     }
