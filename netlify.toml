@@ -1,0 +1,37 @@
+# Despliegue de HCM-Front en Netlify.
+# La API (HCM-Back) está en Render: Netlify reenvía /v1 y /health, así el navegador
+# habla con un solo dominio y no hace falta CORS.
+
+[build]
+  command = "npm run build"
+  publish = "dist/shell/browser"
+
+[build.environment]
+  NODE_VERSION = "20"
+
+[[redirects]]
+  from = "/v1/*"
+  to = "https://hcm-back.onrender.com/v1/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/health"
+  to = "https://hcm-back.onrender.com/health"
+  status = 200
+  force = true
+
+# Rutas de la app (Angular): cualquier otra dirección carga index.html.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+[[headers]]
+  for = "/*.js"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+[[headers]]
+  for = "/*.css"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
