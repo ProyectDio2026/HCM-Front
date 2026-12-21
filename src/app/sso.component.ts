@@ -16,12 +16,15 @@ import { LOGIN_URL, SessionService } from './session.service';
         <a class="btn mx-auto w-fit" [href]="loginUrl">Volver al portal</a>
       } @else {
         <p class="page-lead">Ingresando a HCM…</p>
+        @if (session.waking()) {
+          <p class="text-sm text-slate-500">Estamos encendiendo el servicio, puede tardar hasta un minuto.</p>
+        }
       }
     </main>
   `,
 })
 export class SsoComponent implements OnInit {
-  private readonly session = inject(SessionService);
+  readonly session = inject(SessionService);
   private readonly router = inject(Router);
 
   readonly loginUrl = `${LOGIN_URL}/login`;

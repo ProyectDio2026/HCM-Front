@@ -37,6 +37,8 @@ export class SessionService {
   readonly role = () => this.current()?.role ?? 'hcm_readonly';
   /** Se mantiene para las pantallas que recargan al cambiar la sesión. */
   readonly version = signal(0);
+  /** La API está arrancando (Render gratis): la pantalla de entrada lo avisa. */
+  readonly waking = signal(false);
 
   /** Hay sesión si se entró desde el portal y no ha vencido. */
   authenticated(): boolean {
@@ -46,11 +48,22 @@ export class SessionService {
 
   /** Canjea el token del portal (/sso#token=…) por una sesión de HCM. */
   async exchange(portalToken: string): Promise<boolean> {
-    const response = await fetch('/v1/hcm/auth/sso', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: portalToken }),
-    }).catch(() => null);
+    // En el plan gratis de Render la API se duerme y tarda en despertar: mientras responda
+    // 502/503/504 (o no responda) se reintenta mientras el token del portal (60 s) siga vigente.
+    const deadline = Date.now() + 55_000;
+    let response: Response | null = null;
+    for (;;) {
+      response = await fetch('/v1/hcm/auth/sso', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: portalToken }),
+      }).catch(() => null);
+      const waking = !response || [502, 503, 504].includes(response.status);
+      if (!waking || Date.now() > deadline) break;
+      this.waking.set(true);
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+    }
+    this.waking.set(false);
     if (!response?.ok) return false;
     const body = (await response.json()) as SsoResponse;
     const session: StoredSession = {
