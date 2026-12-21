@@ -1,128 +1,105 @@
 import { Injectable, signal } from '@angular/core';
 
+import { environment } from '../environments/environment';
+
 export type Role = 'hr_manager' | 'payroll_analyst' | 'payroll_approver' | 'hcm_readonly';
 
-const ROLE_SCOPES: Record<Role, string[]> = {
-  hr_manager: [
-    'hcm.employee.read', 'hcm.employee.write', 'hcm.employee.sensitive_read', 'hcm.employee.sensitive_write',
-    'hcm.employee.terminate', 'hcm.contract.read', 'hcm.contract.write', 'hcm.leave.read', 'hcm.leave.write',
-    'hcm.leave.approve', 'hcm.payroll.read', 'hcm.payroll.write', 'hcm.payroll.calculate', 'hcm.payroll.approve',
-    'hcm.payroll.post', 'hcm.payroll.config', 'hcm.payroll.lines_read', 'hcm.payslip.read',
-  ],
-  payroll_analyst: [
-    'hcm.employee.read', 'hcm.contract.read', 'hcm.payroll.read', 'hcm.payroll.write',
-    'hcm.payroll.calculate', 'hcm.payroll.lines_read', 'hcm.payslip.read',
-  ],
-  payroll_approver: ['hcm.employee.read', 'hcm.payroll.read', 'hcm.payroll.approve', 'hcm.payroll.post'],
-  hcm_readonly: ['hcm.employee.read', 'hcm.leave.read', 'hcm.payroll.read'],
-};
+/** Portal de inicio de sesión único (proyecto Login): el único login de DIO. */
+export const LOGIN_URL = environment.loginUrl;
 
 const STORAGE = 'dio.hcm.session';
 
-/** Portal de inicio de sesión único (proyecto Login). */
-export const LOGIN_URL = 'http://localhost:3000';
+interface StoredSession {
+  token: string;
+  expiresAt: number;
+  name: string;
+  role: Role;
+  scopes: string[];
+}
 
-const ROLES = Object.keys(ROLE_SCOPES) as Role[];
+interface SsoResponse {
+  access_token: string;
+  expires_in: number;
+  user: { name: string; role: Role };
+  scopes: string[];
+}
 
+/**
+ * Sesión de HCM. Se obtiene solo canjeando el token del portal en HCM-Back, que verifica
+ * su firma y devuelve una sesión firmada. El navegador no decide tenant, actor ni permisos:
+ * solo envía esa sesión; los permisos que guarda aquí sirven para mostrar u ocultar menús.
+ */
 @Injectable({ providedIn: 'root' })
 export class SessionService {
-  readonly tenantId = signal('11111111-1111-4111-8111-111111111111');
-  readonly actorId = signal('22222222-2222-4222-8222-222222222222');
-  readonly role = signal<Role>('hr_manager');
-  readonly licensed = signal(true);
-  readonly userName = signal<string | null>(null);
+  private readonly current = signal<StoredSession | null>(this.restore());
+
+  readonly userName = () => this.current()?.name ?? null;
+  readonly role = () => this.current()?.role ?? 'hcm_readonly';
+  /** Se mantiene para las pantallas que recargan al cambiar la sesión. */
   readonly version = signal(0);
 
-  constructor() {
-    const raw = localStorage.getItem(STORAGE);
-    if (!raw) return;
-    try {
-      const saved = JSON.parse(raw) as {
-        tenantId: string; actorId: string; role: Role; licensed: boolean; userName?: string | null;
-      };
-      this.tenantId.set(saved.tenantId);
-      this.actorId.set(saved.actorId);
-      this.role.set(saved.role);
-      this.licensed.set(saved.licensed);
-      this.userName.set(saved.userName ?? null);
-    } catch {
-      localStorage.removeItem(STORAGE);
-    }
-  }
-
-  /** Hay sesión si se entró desde el portal Login. */
+  /** Hay sesión si se entró desde el portal y no ha vencido. */
   authenticated(): boolean {
-    return this.userName() !== null;
+    const session = this.current();
+    return !!session && session.expiresAt > Date.now();
   }
 
-  /**
-   * Aplica la identidad que envía el portal Login en /sso#token=<jwt>.
-   * La firma la valida el gateway; en desarrollo HCM-Back confía en las cabeceras.
-   * Devuelve false si el token no es para HCM o ya venció.
-   */
-  applySsoToken(token: string): boolean {
-    try {
-      const part = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-      const bytes = Uint8Array.from(atob(part), (c) => c.charCodeAt(0));
-      const claims = JSON.parse(new TextDecoder().decode(bytes)) as {
-        aud?: string; exp?: number; name?: string; tenant_id?: string; actor_id?: string; role?: string;
-      };
-      if (claims.aud !== 'hcm' || !claims.exp || claims.exp * 1000 < Date.now()) return false;
-      if (!claims.tenant_id || !claims.actor_id || !ROLES.includes(claims.role as Role)) return false;
-      this.tenantId.set(claims.tenant_id);
-      this.actorId.set(claims.actor_id);
-      this.role.set(claims.role as Role);
-      this.licensed.set(true);
-      this.userName.set(claims.name ?? 'Usuario');
-      this.touch();
-      return true;
-    } catch {
-      return false;
-    }
+  /** Canjea el token del portal (/sso#token=…) por una sesión de HCM. */
+  async exchange(portalToken: string): Promise<boolean> {
+    const response = await fetch('/v1/hcm/auth/sso', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: portalToken }),
+    }).catch(() => null);
+    if (!response?.ok) return false;
+    const body = (await response.json()) as SsoResponse;
+    const session: StoredSession = {
+      token: body.access_token,
+      expiresAt: Date.now() + body.expires_in * 1000,
+      name: body.user.name,
+      role: body.user.role,
+      scopes: body.scopes,
+    };
+    localStorage.setItem(STORAGE, JSON.stringify(session));
+    this.current.set(session);
+    this.version.update((v) => v + 1);
+    return true;
+  }
+
+  can(scope: string): boolean {
+    return this.current()?.scopes.includes(scope) ?? false;
+  }
+
+  headers(): Record<string, string> {
+    const session = this.current();
+    return session ? { Authorization: `Bearer ${session.token}` } : {};
+  }
+
+  /** Sesión vencida o rechazada por la API: se vuelve a entrar por el portal. */
+  expired(): void {
+    this.clear();
+    window.location.href = `${LOGIN_URL}/login`;
   }
 
   logout(): void {
-    localStorage.removeItem(STORAGE);
-    this.userName.set(null);
+    this.clear();
     // Cierra también la sesión del portal; si no, volvería a entrar solo.
     window.location.href = `${LOGIN_URL}/logout`;
   }
 
-  scopes(): string[] {
-    return ROLE_SCOPES[this.role()];
+  private clear(): void {
+    localStorage.removeItem(STORAGE);
+    this.current.set(null);
   }
 
-  can(scope: string): boolean {
-    return this.scopes().includes(scope);
-  }
-
-  headers(): Record<string, string> {
-    return {
-      'X-Tenant-Id': this.tenantId(),
-      'X-Actor-Id': this.actorId(),
-      'X-Scopes': this.scopes().join(' '),
-      'X-Licensed-Modules': this.licensed() ? 'hcm' : 'erp',
-    };
-  }
-
-  setRole(role: Role): void {
-    this.role.set(role);
-    this.touch();
-  }
-
-  setLicensed(value: boolean): void {
-    this.licensed.set(value);
-    this.touch();
-  }
-
-  private touch(): void {
-    localStorage.setItem(STORAGE, JSON.stringify({
-      tenantId: this.tenantId(),
-      actorId: this.actorId(),
-      role: this.role(),
-      licensed: this.licensed(),
-      userName: this.userName(),
-    }));
-    this.version.update((value) => value + 1);
+  private restore(): StoredSession | null {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE) ?? 'null') as StoredSession | null;
+      if (saved?.token && saved.expiresAt > Date.now()) return saved;
+    } catch {
+      /* sesión vieja o dañada */
+    }
+    localStorage.removeItem(STORAGE);
+    return null;
   }
 }

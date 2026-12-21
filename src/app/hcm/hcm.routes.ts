@@ -1,22 +1,8 @@
-import { inject } from '@angular/core';
-import { CanActivateFn, Router, Routes } from '@angular/router';
-import { SessionService } from '../session.service';
-
-export const licenseGuard: CanActivateFn = () => {
-  const session = inject(SessionService);
-  const router = inject(Router);
-  if (!session.licensed()) return router.createUrlTree(['/hcm/no-licenciado']);
-  return true;
-};
+import { Routes } from '@angular/router';
 
 export const HCM_ROUTES: Routes = [
   {
-    path: 'no-licenciado',
-    loadComponent: () => import('./not-licensed.component').then((m) => m.NotLicensedComponent),
-  },
-  {
     path: '',
-    canActivate: [licenseGuard],
     loadComponent: () => import('./layout.component').then((m) => m.HcmLayoutComponent),
     children: [
       { path: '', pathMatch: 'full', redirectTo: 'employees' },

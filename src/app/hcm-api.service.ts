@@ -68,6 +68,7 @@ export class HcmApi {
     });
     const text = await response.text();
     const payload = (text ? JSON.parse(text) : {}) as T & { title?: string; error_code?: string };
+    if (response.status === 401) this.session.expired();
     if (!response.ok) {
       throw new ApiProblem(response.status, payload.error_code ?? 'ERROR', payload.title ?? 'No se pudo completar');
     }

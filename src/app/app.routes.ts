@@ -10,7 +10,8 @@ export const authGuard: CanActivateFn = () => {
 };
 
 export const routes: Routes = [
-  { path: '', loadComponent: () => import('./home.component').then((m) => m.HomeComponent) },
+  { path: '', pathMatch: 'full', redirectTo: 'hcm/employees' },
   { path: 'sso', loadComponent: () => import('./sso.component').then((m) => m.SsoComponent) },
   { path: 'hcm', canActivate: [authGuard], loadChildren: () => import('./hcm/hcm.routes').then((m) => m.HCM_ROUTES) },
 ];
+

@@ -30,10 +30,14 @@ export class SsoComponent implements OnInit {
   ngOnInit(): void {
     const token = new URLSearchParams(window.location.hash.slice(1)).get('token');
     history.replaceState(null, '', window.location.pathname);
-    if (token && this.session.applySsoToken(token)) {
-      void this.router.navigateByUrl('/hcm/employees');
-    } else {
+    if (!token) {
       this.failed.set(true);
+      return;
     }
+    // HCM-Back verifica la firma del portal y entrega la sesión de HCM.
+    void this.session.exchange(token).then((ok) => {
+      if (ok) void this.router.navigateByUrl('/hcm/employees');
+      else this.failed.set(true);
+    });
   }
 }
